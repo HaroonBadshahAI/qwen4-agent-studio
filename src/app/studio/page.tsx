@@ -229,7 +229,7 @@ export default function StudioPage() {
             top_p: isThinking ? 0.95 : 0.8,
             top_k: 20,
             presence_penalty: isThinking ? 0.0 : 1.5,
-            chat_template_kwargs: { reasoning_effort: effort, preserve_thinking: isThinking },
+            reasoning_effort: effort === "off" ? "none" : effort,
             stream: false,
           }),
         });

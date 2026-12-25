@@ -673,7 +673,7 @@ class AgentHandler(BaseHTTPRequestHandler):
                         "top_p": 0.95 if is_thinking else 0.80,
                         "top_k": 20,
                         "presence_penalty": 0.0 if is_thinking else 1.5,
-                        "chat_template_kwargs": {"reasoning_effort": effort, "preserve_thinking": is_thinking},
+                        "reasoning_effort": "none" if effort == "off" else effort,
                         "stream": False,
                     }
                     if tools:
