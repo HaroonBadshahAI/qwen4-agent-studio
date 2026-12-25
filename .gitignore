@@ -1,0 +1,29 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+*.log
+.env
+.env*.local
+qwen4_mcp_servers.json
+
+# python
+__pycache__/
+*.pyc
+.venv/
+
+# generated outputs
+/previews/
+/films/
