@@ -2,31 +2,52 @@ export interface SkillItem {
   id: string;
   name: string;
   description: string;
-  path: string;
-  dir: string;
-  rel: string;
+  instructions: string;
+  files?: Record<string, string>;
+  source: "marketplace" | "zip" | "folder" | "custom" | "plugin";
+  installed: boolean;
+  enabled: boolean;
+}
+
+export interface CustomToolDef {
+  name: string;
+  description: string;
+  type: "http" | "command";
+  url?: string;
+  method?: string;
+  command?: string;
+  parameters?: Record<string, unknown>;
 }
 
 export interface PluginItem {
   id: string;
   name: string;
   description: string;
-  enabled_default?: boolean;
-  custom_file?: string;
+  version?: string;
+  source: "marketplace" | "zip" | "folder" | "json" | "custom";
+  installed: boolean;
+  enabled: boolean;
+  tools?: CustomToolDef[];
+  bundledSkills?: string[];
+  bundledMcp?: string[];
+}
+
+export interface McpToolDef {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
 }
 
 export interface McpServerItem {
+  id: string;
   name: string;
+  description: string;
   url: string;
+  token?: string;
+  source: "marketplace" | "custom" | "plugin";
+  installed: boolean;
   enabled: boolean;
-  source: string;
-  cached_tools: number;
-}
-
-export interface FilmItem {
-  name: string;
-  url: string;
-  size_mb: number;
+  tools: McpToolDef[];
 }
 
 export interface ToolStep {
@@ -46,8 +67,14 @@ export interface ChatMessage {
   preview?: {
     title: string;
     html: string;
-    url?: string;
   };
+}
+
+export interface ChatThread {
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: ChatMessage[];
 }
 
 export interface PreviewState {
