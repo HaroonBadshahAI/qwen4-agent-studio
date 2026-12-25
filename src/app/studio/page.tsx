@@ -184,7 +184,17 @@ export default function StudioPage() {
     });
 
     try {
-      const res = await fetch("/api/agent/chat", {
+      let res: {
+        ok: boolean;
+        content?: string;
+        reasoning?: string;
+        steps?: ToolStep[];
+        elapsed_sec?: number;
+        error?: string;
+      };
+
+      const t0 = performance.now();
+      const agentResp = await fetch("/api/agent/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -199,7 +209,41 @@ export default function StudioPage() {
           enabled_plugins: agentMode ? Array.from(enabledPlugins) : [],
           enabled_mcp: agentMode ? Array.from(enabledMcp) : [],
         }),
-      }).then((r) => r.json());
+      }).catch(() => null);
+
+      if (agentResp && agentResp.ok) {
+        res = await agentResp.json();
+      } else {
+        // Cloud / Vercel fallback: call the Kaggle OpenAI-compatible endpoint directly from the browser
+        const isThinking = effort !== "off";
+        const hdrs: Record<string, string> = { "Content-Type": "application/json" };
+        if (apiKey.trim()) hdrs["Authorization"] = `Bearer ${apiKey.trim()}`;
+        const direct = await fetch(`${cleanBase}/chat/completions`, {
+          method: "POST",
+          headers: hdrs,
+          body: JSON.stringify({
+            model: model.trim() || "Qwen4-35B-A3B",
+            messages: apiMessages,
+            max_tokens: maxTokens,
+            temperature,
+            top_p: isThinking ? 0.95 : 0.8,
+            top_k: 20,
+            presence_penalty: isThinking ? 0.0 : 1.5,
+            chat_template_kwargs: { reasoning_effort: effort, preserve_thinking: isThinking },
+            stream: false,
+          }),
+        });
+        if (!direct.ok) throw new Error(`HTTP ${direct.status}: ${(await direct.text()).slice(0, 300)}`);
+        const j = await direct.json();
+        const msg = j.choices?.[0]?.message || {};
+        res = {
+          ok: true,
+          content: msg.content || "",
+          reasoning: msg.reasoning_content || msg.reasoning || "",
+          steps: [],
+          elapsed_sec: Number(((performance.now() - t0) / 1000).toFixed(2)),
+        };
+      }
 
       if (!res.ok) throw new Error(res.error || "Request failed");
 
