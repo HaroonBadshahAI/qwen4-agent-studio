@@ -3,26 +3,28 @@
 import { useRef, useState } from "react";
 import {
   Blocks,
-  CheckCircle2,
   Eye,
   FileCode2,
   FolderUp,
   KeyRound,
+  MessageSquare,
   PlugZap,
   Plus,
   RefreshCw,
+  Search,
   Sparkles,
   Terminal,
   Trash2,
   Upload,
 } from "lucide-react";
+import { ItemDetailView } from "@/components/ItemDetailView";
 import {
   extractFolderTextFiles,
   extractZipTextFiles,
   importPluginFromFiles,
   importSkillFromFiles,
 } from "@/lib/zipImport";
-import type { McpServerItem, PluginItem, SkillItem } from "@/types/agent";
+import type { McpServerItem, PluginItem, SkillItem, ToastItem, ToolPermission } from "@/types/agent";
 
 export type StudioView = "chat" | "skills" | "plugins" | "mcp" | "terminal" | "api";
 
@@ -58,14 +60,23 @@ interface Props {
   // Workspace files
   workspaceFiles: Record<string, string>;
   setWorkspaceFiles: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  onTryInChat: (prefix: string) => void;
+  onToast: (t: Omit<ToastItem, "id">) => void;
 }
 
 export function ModulesManager(p: Props) {
+  const [search, setSearch] = useState("");
+  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
+  const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; kind: "ok" | "err" | "idle" }>({
     text: "",
     kind: "idle",
   });
-  const [inspectSkill, setInspectSkill] = useState<SkillItem | null>(null);
+
+  const notify = (title: string, detail?: string, kind: "success" | "error" | "info" = "success") => {
+    setNotice({ text: detail ? `${title}: ${detail}` : title, kind: kind === "error" ? "err" : kind === "success" ? "ok" : "idle" });
+    p.onToast({ title, detail, kind });
+  };
 
   // Skill upload / create refs
   const skillZipRef = useRef<HTMLInputElement>(null);
@@ -111,10 +122,10 @@ export function ModulesManager(p: Props) {
       const id = d?.data?.[0]?.id || p.model;
       p.setModel(id);
       p.onConnectionStatus(true);
-      setNotice({ text: `Connected to ${id}`, kind: "ok" });
+      notify("API Connected", `Model: ${id}`, "success");
     } catch (e: unknown) {
       p.onConnectionStatus(false);
-      setNotice({ text: `Connection failed: ${(e as Error).message}`, kind: "err" });
+      notify("API Connection Failed", (e as Error).message, "error");
     }
   };
 
@@ -132,9 +143,9 @@ export function ModulesManager(p: Props) {
       const files = await extractZipTextFiles(file);
       const imported = await importSkillFromFiles(files, file.name.replace(/\.zip$/i, ""), "zip");
       mergeSkills(imported);
-      setNotice({ text: `Installed ${imported.length} skill(s) from ${file.name}: ${imported.map((s) => s.name).join(", ")}`, kind: "ok" });
+      notify("Skill Installed (.zip)", imported.map((s) => `/${s.name}`).join(", "), "success");
     } catch (e: unknown) {
-      setNotice({ text: `Zip import failed: ${(e as Error).message}`, kind: "err" });
+      notify("Skill Zip Failed", (e as Error).message, "error");
     }
   };
 
@@ -144,9 +155,9 @@ export function ModulesManager(p: Props) {
       const rootName = Object.keys(files)[0]?.split("/")[0] || "imported-skill";
       const imported = await importSkillFromFiles(files, rootName, "folder");
       mergeSkills(imported);
-      setNotice({ text: `Installed ${imported.length} skill(s) from folder: ${imported.map((s) => s.name).join(", ")}`, kind: "ok" });
+      notify("Skill Installed (Folder)", imported.map((s) => `/${s.name}`).join(", "), "success");
     } catch (e: unknown) {
-      setNotice({ text: `Folder import failed: ${(e as Error).message}`, kind: "err" });
+      notify("Skill Folder Failed", (e as Error).message, "error");
     }
   };
 
@@ -154,20 +165,22 @@ export function ModulesManager(p: Props) {
     if (!newSkillName.trim()) return;
     const id = newSkillName.trim().toLowerCase().replace(/[^a-z0-9-_]+/g, "-");
     const body = newSkillBody.trim() || `# ${newSkillName}\nFollow these instructions carefully.`;
+    const fullMd = `---\nname: ${newSkillName.trim()}\n---\n\n${body}`;
     mergeSkills([
       {
         id,
         name: newSkillName.trim(),
         description: body.replace(/^#.*$/gm, "").trim().slice(0, 180) || "Custom skill",
-        instructions: `---\nname: ${newSkillName.trim()}\n---\n\n${body}`,
+        instructions: fullMd,
+        files: { "SKILL.md": fullMd },
         source: "custom",
         installed: true,
         enabled: true,
       },
     ]);
+    notify("Skill Created", `/${newSkillName.trim()} is ready in chat`, "success");
     setNewSkillName("");
     setNewSkillBody("");
-    setNotice({ text: `Created & installed skill "${newSkillName.trim()}"`, kind: "ok" });
   };
 
   // --- Plugins Handlers (.zip, folder, .json, inline) ---
@@ -185,10 +198,11 @@ export function ModulesManager(p: Props) {
         return Array.from(map.values());
       });
     }
-    setNotice({
-      text: `Installed plugin "${bundle.plugin.name}" (${bundle.skills.length} skills, ${bundle.plugin.tools?.length || 0} tools, ${bundle.mcpServers.length} MCP)`,
-      kind: "ok",
-    });
+    notify(
+      `Plugin Installed: ${bundle.plugin.name}`,
+      `${bundle.skills.length} skills · ${bundle.plugin.tools?.length || 0} tools · ${bundle.mcpServers.length} MCP`,
+      "success"
+    );
   };
 
   const handlePluginZip = async (file: File) => {
@@ -236,11 +250,17 @@ export function ModulesManager(p: Props) {
         source: "custom",
         installed: true,
         enabled: true,
+        files: {
+          "plugin.json": JSON.stringify({ id, name: plName.trim(), tool: toolName, type: plType, target: plTarget.trim() }, null, 2),
+          "README.md": `# ${plName.trim()}\n\nCustom ${plType} tool \`${toolName}\`. Invoke with \`@${id}\` in chat.`,
+        },
         tools: [
           {
             name: toolName,
             description: `Custom ${plType} tool`,
             type: plType,
+            access: plType === "command" ? "write" : "read",
+            permission: "auto",
             url: plType === "http" ? plTarget.trim() : undefined,
             method: plType === "http" ? "GET" : undefined,
             command: plType === "command" ? plTarget.trim() : undefined,
@@ -249,10 +269,10 @@ export function ModulesManager(p: Props) {
         ],
       },
     ]);
+    notify("Custom Plugin Added", `@${id} (${toolName})`, "success");
     setPlName("");
     setPlTool("");
     setPlTarget("");
-    setNotice({ text: `Installed custom plugin "${plName.trim()}"`, kind: "ok" });
   };
 
   // --- MCP Handlers ---
@@ -269,9 +289,9 @@ export function ModulesManager(p: Props) {
       p.setMcpServers((prev) =>
         prev.map((m) => (m.id === srv.id ? { ...m, installed: true, enabled: true, tools: res.tools || [] } : m))
       );
-      setNotice({ text: `${srv.name}: connected & synced ${res.count} tools!`, kind: "ok" });
+      notify(`MCP Synced: ${srv.name}`, `${res.count} tools ready (@${srv.name})`, "success");
     } catch (e: unknown) {
-      setNotice({ text: `${srv.name} error: ${(e as Error).message}`, kind: "err" });
+      notify(`MCP Error: ${srv.name}`, (e as Error).message, "error");
     } finally {
       setSyncingMcp(null);
     }
@@ -313,19 +333,86 @@ export function ModulesManager(p: Props) {
           res.stderr ? "\nSTDERR:\n" + res.stderr : ""
         }`
       );
+      notify(
+        res.exitCode === 0 ? "Command Done" : `Command Exited (${res.exitCode})`,
+        cmdInput.slice(0, 60),
+        res.exitCode === 0 ? "success" : "error"
+      );
     } catch (e: unknown) {
       setCmdOutput(`Error: ${(e as Error).message}`);
+      notify("Command Failed", (e as Error).message, "error");
     } finally {
       setRunningCmd(false);
     }
   };
 
-  const installedSkills = p.skills.filter((s) => s.installed);
-  const availableSkills = p.skills.filter((s) => !s.installed);
-  const installedPlugins = p.plugins.filter((x) => x.installed);
-  const availablePlugins = p.plugins.filter((x) => !x.installed);
-  const installedMcp = p.mcpServers.filter((x) => x.installed);
-  const availableMcp = p.mcpServers.filter((x) => !x.installed);
+  const q = search.trim().toLowerCase();
+  const matchQ = (name: string, desc: string) =>
+    !q || name.toLowerCase().includes(q) || desc.toLowerCase().includes(q);
+
+  const installedSkills = p.skills.filter((s) => s.installed && matchQ(s.name, s.description));
+  const availableSkills = p.skills.filter((s) => !s.installed && matchQ(s.name, s.description));
+  const installedPlugins = p.plugins.filter((x) => x.installed && matchQ(x.name, x.description));
+  const availablePlugins = p.plugins.filter((x) => !x.installed && matchQ(x.name, x.description));
+  const installedMcp = p.mcpServers.filter((x) => x.installed && matchQ(x.name, x.description));
+  const availableMcp = p.mcpServers.filter((x) => !x.installed && matchQ(x.name, x.description));
+
+  const selectedSkill = selectedSkillId ? p.skills.find((s) => s.id === selectedSkillId) : undefined;
+  const selectedPlugin = selectedPluginId ? p.plugins.find((x) => x.id === selectedPluginId) : undefined;
+
+  if (p.view === "skills" && selectedSkill) {
+    return (
+      <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+        <div className="mx-auto max-w-4xl">
+          <ItemDetailView
+            kind="skill"
+            skill={selectedSkill}
+            onBack={() => setSelectedSkillId(null)}
+            onToggleInstall={() => {
+              const nextInst = !selectedSkill.installed;
+              p.setSkills((prev) =>
+                prev.map((x) => (x.id === selectedSkill.id ? { ...x, installed: nextInst, enabled: nextInst } : x))
+              );
+              notify(nextInst ? "Skill Installed" : "Skill Uninstalled", selectedSkill.name, "info");
+            }}
+            onTryInChat={p.onTryInChat}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (p.view === "plugins" && selectedPlugin) {
+    return (
+      <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+        <div className="mx-auto max-w-4xl">
+          <ItemDetailView
+            kind="plugin"
+            plugin={selectedPlugin}
+            onBack={() => setSelectedPluginId(null)}
+            onToggleInstall={() => {
+              const nextInst = !selectedPlugin.installed;
+              p.setPlugins((prev) =>
+                prev.map((x) => (x.id === selectedPlugin.id ? { ...x, installed: nextInst, enabled: nextInst } : x))
+              );
+              notify(nextInst ? "Plugin Installed" : "Plugin Uninstalled", selectedPlugin.name, "info");
+            }}
+            onTryInChat={p.onTryInChat}
+            onUpdateToolPermission={(toolName: string, perm: ToolPermission) => {
+              p.setPlugins((prev) =>
+                prev.map((x) =>
+                  x.id === selectedPlugin.id
+                    ? { ...x, tools: (x.tools || []).map((t) => (t.name === toolName ? { ...t, permission: perm } : t)) }
+                    : x
+                )
+              );
+              notify("Permission Updated", `${toolName} → ${perm}`, "info");
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1 overflow-y-auto p-5 sm:p-6">
@@ -341,6 +428,18 @@ export function ModulesManager(p: Props) {
             }`}
           >
             {notice.text}
+          </div>
+        )}
+
+        {(p.view === "skills" || p.view === "plugins" || p.view === "mcp") && (
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            <input
+              className="w-full rounded-xl border border-white/10 bg-[#0f1420] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-400/60 focus:outline-none"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={`Search ${p.view}...`}
+            />
           </div>
         )}
 
@@ -462,14 +561,11 @@ export function ModulesManager(p: Props) {
                         {s.enabled ? "Enabled" : "Disabled"}
                       </label>
                       <div className="flex gap-1.5">
-                        <button onClick={() => setInspectSkill(s)} className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 hover:bg-white/10">
-                          <Eye className="h-3 w-3" /> SKILL.md
+                        <button onClick={() => setSelectedSkillId(s.id)} className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 hover:bg-white/10">
+                          <Eye className="h-3 w-3" /> Details &amp; Files ({Object.keys(s.files || {}).length || 1})
                         </button>
-                        <button
-                          onClick={() => p.setSkills((prev) => prev.map((x) => (x.id === s.id ? { ...x, installed: false, enabled: false } : x)))}
-                          className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/20"
-                        >
-                          Uninstall
+                        <button onClick={() => p.onTryInChat(`/${s.name} `)} className="flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-300 hover:bg-emerald-500/20">
+                          <MessageSquare className="h-3 w-3" /> Use
                         </button>
                       </div>
                     </div>
@@ -500,19 +596,6 @@ export function ModulesManager(p: Props) {
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
-
-            {/* Skill Inspector Modal */}
-            {inspectSkill && (
-              <div className="rounded-2xl border border-sky-500/30 bg-[#0f1420] p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-sky-300">SKILL.md — {inspectSkill.name}</span>
-                  <button onClick={() => setInspectSkill(null)} className="text-xs text-slate-400 hover:text-white">Close</button>
-                </div>
-                <pre className="mt-2 max-h-64 overflow-auto rounded-xl bg-[#0a0d14] p-3 font-mono text-xs text-slate-300 whitespace-pre-wrap">
-                  {inspectSkill.instructions}
-                </pre>
               </div>
             )}
 
@@ -586,12 +669,20 @@ export function ModulesManager(p: Props) {
                         />
                         {pl.enabled ? "Enabled" : "Disabled"}
                       </label>
-                      <button
-                        onClick={() => p.setPlugins((prev) => prev.map((x) => (x.id === pl.id ? { ...x, installed: false, enabled: false } : x)))}
-                        className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/20"
-                      >
-                        Uninstall
-                      </button>
+                      <div className="flex gap-1.5">
+                        <button
+                          onClick={() => setSelectedPluginId(pl.id)}
+                          className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 hover:bg-white/10"
+                        >
+                          <Eye className="h-3 w-3" /> Details &amp; Files ({Object.keys(pl.files || {}).length || 1})
+                        </button>
+                        <button
+                          onClick={() => p.onTryInChat(`@${pl.id} `)}
+                          className="flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-300 hover:bg-emerald-500/20"
+                        >
+                          <MessageSquare className="h-3 w-3" /> Use
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}

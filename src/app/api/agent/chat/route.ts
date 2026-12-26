@@ -313,7 +313,7 @@ export async function POST(req: NextRequest) {
       const llmPayload: Record<string, unknown> = {
         model,
         messages: convo,
-        max_tokens,
+        max_tokens: Math.max(Number(max_tokens) || 8192, 4096),
         temperature,
         top_p: isThinking ? 0.95 : 0.8,
         top_k: 20,
@@ -326,17 +326,36 @@ export async function POST(req: NextRequest) {
         llmPayload.tool_choice = "auto";
       }
 
-      const resp = await fetch(`${cleanBase}/chat/completions`, {
+      let resp = await fetch(`${cleanBase}/chat/completions`, {
         method: "POST",
         headers: hdrs,
         body: JSON.stringify(llmPayload),
       });
       if (!resp.ok) {
         const errTxt = await resp.text();
-        return NextResponse.json(
-          { ok: false, error: `LLM HTTP ${resp.status}: ${errTxt.slice(0, 400)}`, steps },
-          { status: 502 }
-        );
+        // If llama-server truncated a large JSON tool call (e.g. big HTML inside preview_code),
+        // retry cleanly without tools so Qwen4 outputs a fenced ```html block (which Studio auto-previews!)
+        if (resp.status === 500 && errTxt.includes("Failed to parse tool call arguments")) {
+          const fallbackPayload = { ...llmPayload };
+          delete fallbackPayload.tools;
+          delete fallbackPayload.tool_choice;
+          resp = await fetch(`${cleanBase}/chat/completions`, {
+            method: "POST",
+            headers: hdrs,
+            body: JSON.stringify(fallbackPayload),
+          });
+          if (!resp.ok) {
+            return NextResponse.json(
+              { ok: false, error: `LLM HTTP ${resp.status}: ${(await resp.text()).slice(0, 400)}`, steps },
+              { status: 502 }
+            );
+          }
+        } else {
+          return NextResponse.json(
+            { ok: false, error: `LLM HTTP ${resp.status}: ${errTxt.slice(0, 400)}`, steps },
+            { status: 502 }
+          );
+        }
       }
 
       const data = await resp.json();

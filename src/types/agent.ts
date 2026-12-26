@@ -1,9 +1,13 @@
+export type ToolPermission = "auto" | "ask" | "off";
+
 export interface SkillItem {
   id: string;
   name: string;
   description: string;
   instructions: string;
-  files?: Record<string, string>;
+  files: Record<string, string>;
+  category?: string;
+  version?: string;
   source: "marketplace" | "zip" | "folder" | "custom" | "plugin";
   installed: boolean;
   enabled: boolean;
@@ -12,7 +16,9 @@ export interface SkillItem {
 export interface CustomToolDef {
   name: string;
   description: string;
-  type: "http" | "command";
+  type: "http" | "command" | "builtin";
+  access?: "read" | "write";
+  permission?: ToolPermission;
   url?: string;
   method?: string;
   command?: string;
@@ -23,10 +29,12 @@ export interface PluginItem {
   id: string;
   name: string;
   description: string;
+  category?: string;
   version?: string;
   source: "marketplace" | "zip" | "folder" | "json" | "custom";
   installed: boolean;
   enabled: boolean;
+  files: Record<string, string>;
   tools?: CustomToolDef[];
   bundledSkills?: string[];
   bundledMcp?: string[];
@@ -60,6 +68,7 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  status?: "done" | "error";
   imageUrl?: string;
   reasoning?: string;
   steps?: ToolStep[];
@@ -82,4 +91,11 @@ export interface PreviewState {
   title: string;
   html: string;
   url?: string;
+}
+
+export interface ToastItem {
+  id: string;
+  title: string;
+  detail?: string;
+  kind: "success" | "error" | "info";
 }

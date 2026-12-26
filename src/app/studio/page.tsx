@@ -5,9 +5,12 @@ import { Navbar } from "@/components/Navbar";
 import { ChatHistorySidebar } from "@/components/ChatHistorySidebar";
 import { ModulesManager, type StudioView } from "@/components/ModulesManager";
 import { PreviewPane } from "@/components/PreviewPane";
+import { ToastContainer } from "@/components/ToastContainer";
 import { MARKETPLACE_MCP, MARKETPLACE_PLUGINS, MARKETPLACE_SKILLS } from "@/lib/catalog";
 import {
+  AlertCircle,
   Blocks,
+  CheckCircle2,
   Code2,
   Eye,
   ImagePlus,
@@ -28,6 +31,7 @@ import type {
   PluginItem,
   PreviewState,
   SkillItem,
+  ToastItem,
   ToolStep,
 } from "@/types/agent";
 
@@ -66,7 +70,7 @@ export default function StudioPage() {
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("Qwen4-35B-A3B");
   const [effort, setEffort] = useState("low");
-  const [maxTokens, setMaxTokens] = useState(2048);
+  const [maxTokens, setMaxTokens] = useState(8192);
   const [temperature, setTemperature] = useState(0.7);
   const [sysPrompt, setSysPrompt] = useState("");
   const [agentMode, setAgentMode] = useState(true);
@@ -83,10 +87,19 @@ export default function StudioPage() {
   const [attachedImage, setAttachedImage] = useState<{ name: string; dataUrl: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [preview, setPreview] = useState<PreviewState>({ open: false, title: "Live Preview", html: "" });
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [paletteIndex, setPaletteIndex] = useState(0);
   const [hydrated, setHydrated] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const pushToast = (t: Omit<ToastItem, "id">) => {
+    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { ...t, id }]);
+    setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), 4500);
+  };
 
   // Hydrate persisted state from localStorage
   useEffect(() => {
@@ -277,24 +290,88 @@ export default function StudioPage() {
           id: `m_${Date.now()}_a`,
           role: "assistant",
           content: res.content || "(Completed)",
+          status: "done",
           reasoning: res.reasoning || undefined,
           steps,
           elapsedSec: res.elapsed_sec,
           preview: msgPreview,
         },
       ]);
+      pushToast({
+        title: "Response Done",
+        detail: `${steps.length} tool call(s) · ${res.elapsed_sec}s${msgPreview ? " · Preview ready" : ""}`,
+        kind: "success",
+      });
     } catch (e: unknown) {
+      const errMsg = (e as Error).message;
       updateActiveMessages((prev) => [
         ...prev,
         {
           id: `m_${Date.now()}_err`,
           role: "assistant",
-          content: `Error: ${(e as Error).message}`,
+          status: "error",
+          content: `Error: ${errMsg}`,
         },
       ]);
+      pushToast({ title: "Response Failed", detail: errMsg.slice(0, 120), kind: "error" });
     } finally {
       setSending(false);
     }
+  };
+
+  // Live / (Skills & Commands) and @ (Plugins, MCP, Workspace Files) Command Palette
+  const paletteMatch = prompt.match(/(^|\s)([/@])([a-zA-Z0-9._-]*)$/);
+  const paletteTrigger = paletteMatch ? paletteMatch[2] : null;
+  const paletteQuery = (paletteMatch ? paletteMatch[3] : "").toLowerCase();
+
+  const paletteItems: Array<{ label: string; insert: string; desc: string; tag: string }> =
+    paletteTrigger === "/"
+      ? [
+          ...skills
+            .filter((s) => s.installed)
+            .map((s) => ({ label: `/${s.name}`, insert: `/${s.name} `, desc: s.description, tag: "Skill" })),
+          { label: "/clear", insert: "/clear", desc: "Start a fresh chat thread", tag: "Cmd" },
+          { label: "/preview", insert: "/preview", desc: "Toggle Live Code Preview pane", tag: "Cmd" },
+          { label: "/terminal", insert: "/terminal", desc: "Open Shell & Code Sandbox", tag: "Cmd" },
+        ].filter((x) => !paletteQuery || x.label.toLowerCase().includes(paletteQuery))
+      : paletteTrigger === "@"
+      ? [
+          ...plugins
+            .filter((p) => p.installed)
+            .map((p) => ({ label: `@${p.id}`, insert: `@${p.id} `, desc: p.description, tag: "Plugin" })),
+          ...mcpServers
+            .filter((m) => m.installed)
+            .map((m) => ({ label: `@${m.name}`, insert: `@${m.name} `, desc: `${m.url} (${m.tools.length} tools)`, tag: "MCP" })),
+          ...Object.keys(workspaceFiles).map((f) => ({ label: `@${f}`, insert: `@${f} `, desc: "Workspace file", tag: "File" })),
+        ].filter((x) => !paletteQuery || x.label.toLowerCase().includes(paletteQuery))
+      : [];
+
+  const applyPaletteItem = (item: { label: string; insert: string }) => {
+    if (item.label === "/clear") {
+      setPrompt("");
+      createNewThread();
+      pushToast({ title: "New Chat Started", kind: "info" });
+      return;
+    }
+    if (item.label === "/preview") {
+      setPrompt("");
+      setPreview((v) => ({ ...v, open: !v.open }));
+      return;
+    }
+    if (item.label === "/terminal") {
+      setPrompt("");
+      setView("terminal");
+      return;
+    }
+    setPrompt((prev) => prev.replace(/([/@][a-zA-Z0-9._-]*)$/, item.insert));
+    setPaletteIndex(0);
+    promptRef.current?.focus();
+  };
+
+  const handleTryInChat = (prefix: string) => {
+    setView("chat");
+    setPrompt((prev) => (prev.startsWith(prefix) ? prev : prefix + prev));
+    setTimeout(() => promptRef.current?.focus(), 50);
   };
 
   const counts = {
@@ -398,6 +475,8 @@ export default function StudioPage() {
               setMcpServers={setMcpServers}
               workspaceFiles={workspaceFiles}
               setWorkspaceFiles={setWorkspaceFiles}
+              onTryInChat={handleTryInChat}
+              onToast={pushToast}
             />
           ) : (
             <>
@@ -442,8 +521,18 @@ export default function StudioPage() {
                       }`}
                     >
                       <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
-                        <span className="font-semibold uppercase tracking-wider">
-                          {m.role === "user" ? "You" : model}
+                        <span className="flex items-center gap-2 font-semibold uppercase tracking-wider">
+                          <span>{m.role === "user" ? "You" : model}</span>
+                          {m.role === "assistant" && m.status === "done" && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium normal-case text-emerald-300">
+                              <CheckCircle2 className="h-3 w-3" /> Done
+                            </span>
+                          )}
+                          {m.role === "assistant" && m.status === "error" && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-xs font-medium normal-case text-rose-300">
+                              <AlertCircle className="h-3 w-3" /> Failed
+                            </span>
+                          )}
                         </span>
                         {m.elapsedSec !== undefined && (
                           <span className="font-mono">
@@ -512,8 +601,37 @@ export default function StudioPage() {
               </div>
 
               {/* Composer */}
-              <div className="border-t border-white/10 bg-[#0f1420] p-3 sm:p-4">
-                <div className="mx-auto max-w-3xl space-y-2">
+              <div className="relative border-t border-white/10 bg-[#0f1420] p-3 sm:p-4">
+                <div className="relative mx-auto max-w-3xl space-y-2">
+                  {/* Slash (/) and Mention (@) Command Palette */}
+                  {paletteItems.length > 0 && (
+                    <div className="absolute bottom-full left-0 right-0 z-30 mb-2 max-h-60 overflow-y-auto rounded-xl border border-white/15 bg-[#121826] p-1.5 shadow-2xl">
+                      <div className="px-2.5 py-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        {paletteTrigger === "/" ? "Skills & Slash Commands (/)" : "Plugins, MCP & Files (@)"}
+                      </div>
+                      {paletteItems.map((it, idx) => (
+                        <button
+                          key={it.label}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            applyPaletteItem(it);
+                          }}
+                          className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                            idx === paletteIndex ? "bg-emerald-500/15 text-white" : "text-slate-300 hover:bg-white/5"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="font-mono font-semibold text-emerald-300">{it.label}</span>
+                            <span className="ml-2 truncate text-slate-400">{it.desc.slice(0, 70)}</span>
+                          </div>
+                          <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-xs text-slate-300">
+                            {it.tag}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {attachedImage && (
                     <div className="flex items-center gap-2 text-xs text-slate-300">
                       <img src={attachedImage.dataUrl} alt="Preview" className="h-10 rounded-lg border border-white/10" />
@@ -540,16 +658,37 @@ export default function StudioPage() {
                       <ImagePlus className="h-4 w-4" />
                     </button>
                     <textarea
+                      ref={promptRef}
                       rows={1}
                       value={prompt}
-                      onChange={(e) => setPrompt(e.target.value)}
+                      onChange={(e) => {
+                        setPrompt(e.target.value);
+                        setPaletteIndex(0);
+                      }}
                       onKeyDown={(e) => {
+                        if (paletteItems.length > 0) {
+                          if (e.key === "ArrowDown") {
+                            e.preventDefault();
+                            setPaletteIndex((i) => (i + 1) % paletteItems.length);
+                            return;
+                          }
+                          if (e.key === "ArrowUp") {
+                            e.preventDefault();
+                            setPaletteIndex((i) => (i - 1 + paletteItems.length) % paletteItems.length);
+                            return;
+                          }
+                          if (e.key === "Enter" || e.key === "Tab") {
+                            e.preventDefault();
+                            applyPaletteItem(paletteItems[paletteIndex] || paletteItems[0]);
+                            return;
+                          }
+                        }
                         if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
                           sendMessage();
                         }
                       }}
-                      placeholder="Ask Qwen4 to run shell commands, execute code, build & preview apps, use Skills or MCP..."
+                      placeholder="Type / for Skills, @ for Plugins/MCP/Files, or ask Qwen4 anything..."
                       className="max-h-36 min-h-[42px] flex-1 resize-y rounded-xl border border-white/10 bg-[#0a0d14] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400/60 focus:outline-none"
                     />
                     <button
@@ -569,6 +708,8 @@ export default function StudioPage() {
 
         <PreviewPane preview={preview} onClose={() => setPreview((v) => ({ ...v, open: false }))} />
       </div>
+
+      <ToastContainer toasts={toasts} onDismiss={(id) => setToasts((prev) => prev.filter((x) => x.id !== id))} />
     </div>
   );
 }

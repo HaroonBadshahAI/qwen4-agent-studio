@@ -187,6 +187,7 @@ export async function importPluginFromFiles(
       source,
       installed: true,
       enabled: true,
+      files: fileMap,
       tools: manifest.tools || [],
       bundledSkills: skills.map((s) => s.name),
       bundledMcp: mcpServers.map((m) => m.name),
